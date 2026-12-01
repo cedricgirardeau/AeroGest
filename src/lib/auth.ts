@@ -1,5 +1,5 @@
 import NextAuth from 'next-auth'
-import { PrismaAdapter } from '@next-auth/prisma-adapter'
+import { PrismaAdapter } from '@auth/prisma-adapter'
 import CredentialsProvider from 'next-auth/providers/credentials'
 import MicrosoftEntraIdProvider from 'next-auth/providers/microsoft-entra-id'
 import bcrypt from 'bcryptjs'
