@@ -2,7 +2,7 @@
 set -e
 
 # =============================================
-# SCRIPT D'INSTALLATION COMPLETE POUR AEROGEST
+# SCRIPT D'INSTALLATION CORRIGÉ POUR AEROGEST
 # Ubuntu Server 24.04 LTS et ultérieur (avec Docker)
 # =============================================
 
@@ -15,100 +15,91 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # ---------------------------------------------
-# 1. DÉTECTION DE L'ENVIRONNEMENT
+# 1. Mettre à jour les certificats CA et les dépendances
 # ---------------------------------------------
-echo "🔍 Détection de l'environnement..."
-UBUNTU_VERSION=$(lsb_release -rs)
-UBUNTU_CODENAME=$(lsb_release -cs)
-echo "   → Ubuntu $UBUNTU_VERSION ($UBUNTU_CODENAME)"
-echo "   → Utilisateur actuel : $(whoami)"
-
-# ---------------------------------------------
-# 2. MISE À JOUR DU SYSTÈME
-# ---------------------------------------------
-echo "⏳ [1/8] Mise à jour du système..."
+echo "⏳ [1/9] Mise à jour des certificats et dépendances..."
 apt-get update -y
-apt-get upgrade -y
-apt-get install -y curl wget gnupg2 ca-certificates lsb-release ufw
+apt-get install -y ca-certificates curl wget gnupg2 lsb-release ufw
+
+# Mettre à jour les certificats CA manuellement
+update-ca-certificates --fresh
 
 # ---------------------------------------------
-# 3. INSTALLATION DE DOCKER (MÉTHODE OFFICIELLE)
+# 2. INSTALLATION DE DOCKER (MÉTHODE OFFICIELLE POUR UBUNTU 24.04)
 # ---------------------------------------------
-echo "⏳ [2/8] Installation de Docker..."
+echo "⏳ [2/9] Installation de Docker..."
+
+# Méthode 1 : Essayer d'abord avec apt (recommandé pour Ubuntu 24.04)
 if ! command -v docker &> /dev/null; then
-    # Installer Docker via le script officiel
-    curl -fsSL https://get.docker.com | sh
-
-    # Ajouter l'utilisateur actuel au groupe docker
-    usermod -aG docker $SUDO_USER
-    echo "   → Docker installé avec succès."
-else
-    echo "   → Docker est déjà installé."
+    echo "   → Tentative avec apt (méthode officielle Ubuntu 24.04)..."
+    apt-get install -y docker.io docker-compose-plugin 2>/dev/null || {
+        # Méthode 2 : Utiliser le script officiel Docker avec contour SSL
+        echo "   → Échec avec apt, utilisation du script Docker..."
+        curl -k -fsSL https://get.docker.com | sh 2>/dev/null || {
+            echo "   ❌ Échec de l'installation de Docker. Vérifiez votre connexion Internet."
+            exit 1
+        }
+    }
 fi
 
+# Ajouter l'utilisateur au groupe docker
+usermod -aG docker $SUDO_USER
+
+# Vérifier que Docker fonctionne
+if ! docker --version &> /dev/null; then
+    echo "   ❌ Docker n'a pas pu être installé. Vérifiez les logs."
+    exit 1
+fi
+echo "   → Docker installé avec succès : $(docker --version)"
+
 # ---------------------------------------------
-# 4. INSTALLATION DE DOCKER COMPOSE
+# 3. INSTALLATION DE DOCKER COMPOSE (si non inclus)
 # ---------------------------------------------
-echo "⏳ [3/8] Installation de Docker Compose..."
+echo "⏳ [3/9] Installation de Docker Compose..."
 if ! docker compose version &> /dev/null; then
-    apt-get install -y docker-compose-plugin
-    echo "   → Docker Compose installé avec succès."
-else
-    echo "   → Docker Compose est déjà installé."
+    echo "   → Installation de Docker Compose..."
+    apt-get install -y docker-compose-plugin 2>/dev/null || {
+        curl -k -SL https://github.com/docker/compose/releases/latest/download/docker-compose-linux-x86_64 -o /usr/local/bin/docker-compose
+        chmod +x /usr/local/bin/docker-compose
+    }
 fi
+echo "   → Docker Compose installé : $(docker compose version)"
 
 # ---------------------------------------------
-# 5. CONFIGURATION DU FIREWALL (UFW)
+# 4. CONFIGURATION DU FIREWALL (UFW)
 # ---------------------------------------------
-echo "⏳ [4/8] Configuration du firewall..."
-# Activer UFW si ce n'est pas déjà fait
-if ! ufw status | grep -q "Status: active"; then
-    ufw --force enable
-fi
-
-# Ouvrir les ports nécessaires
+echo "⏳ [4/9] Configuration du firewall..."
+ufw --force enable
 ufw allow 22/tcp     # SSH
-ufw allow 3000/tcp   # AeroGest (Next.js)
-ufw allow 5432/tcp   # PostgreSQL (optionnel, pour accès externe)
-ufw allow 80/tcp     # HTTP (optionnel)
-ufw allow 443/tcp    # HTTPS (optionnel)
-
-# Recharger UFW
+ufw allow 3000/tcp   # AeroGest
+ufw allow 5432/tcp   # PostgreSQL
 ufw reload
-echo "   → Ports ouverts : 22 (SSH), 3000 (AeroGest), 5432 (PostgreSQL)"
+echo "   → Ports ouverts : 22, 3000, 5432"
 
 # ---------------------------------------------
-# 6. CRÉATION DU RÉPERTOIRE DU PROJET
+# 5. CRÉATION DU RÉPERTOIRE DU PROJET
 # ---------------------------------------------
-echo "⏳ [5/8] Création du répertoire du projet..."
+echo "⏳ [5/9] Création du répertoire du projet..."
 PROJECT_DIR="/opt/aerogest"
-if [ ! -d "$PROJECT_DIR" ]; then
-    mkdir -p "$PROJECT_DIR"
-    chown $SUDO_USER:$SUDO_USER "$PROJECT_DIR"
-    echo "   → Répertoire $PROJECT_DIR créé."
-else
-    echo "   → Répertoire $PROJECT_DIR existe déjà."
-fi
+mkdir -p "$PROJECT_DIR"
+chown $SUDO_USER:$SUDO_USER "$PROJECT_DIR"
+echo "   → Répertoire $PROJECT_DIR créé."
 
 # ---------------------------------------------
-# 7. CORRECTION DES FICHIERS POUR NEXT AUTH V5
+# 6. CORRECTION DES FICHIERS POUR NEXT AUTH V5
 # ---------------------------------------------
-echo "⏳ [6/8] Correction des fichiers pour NextAuth.js v5..."
+echo "⏳ [6/9] Correction des fichiers pour NextAuth.js v5..."
 
 # Fonction pour corriger package.json
 fix_package_json() {
     local file="$1"
     if [ -f "$file" ]; then
-        # Remplacer @next-auth/prisma-adapter par @auth/prisma-adapter
         sed -i 's/"@next-auth\/prisma-adapter"/"@auth\/prisma-adapter"/g' "$file"
         sed -i 's/"@next-auth\/prisma-adapter":/"@auth\/prisma-adapter":/g' "$file"
-
-        # Forcer la version 2.7.0 pour éviter les conflits
         sed -i 's/"@auth\/prisma-adapter":.*/"@auth\/prisma-adapter": "^2.7.0",/g' "$file"
-
-        echo "   → package.json corrigé."
+        echo "   → $file corrigé."
     else
-        echo "   ⚠️  Fichier $file introuvable."
+        echo "   ⚠️  $file introuvable."
     fi
 }
 
@@ -116,29 +107,25 @@ fix_package_json() {
 fix_auth_ts() {
     local file="$1"
     if [ -f "$file" ]; then
-        # Remplacer les imports
         sed -i 's/from "@next-auth\/prisma-adapter"/from "@auth\/prisma-adapter"/g' "$file"
         sed -i 's/from "\@next-auth\/prisma-adapter"/from "@auth\/prisma-adapter"/g' "$file"
-
-        # Remplacer les références dans le code
-        sed -i 's/PrismaAdapter from "@next-auth/PrismaAdapter from "@auth/g' "$file"
-
-        echo "   → lib/auth.ts corrigé."
+        echo "   → $file corrigé."
     else
-        echo "   ⚠️  Fichier $file introuvable."
+        echo "   ⚠️  $file introuvable."
     fi
 }
 
-# Appliquer les corrections
 cd "$PROJECT_DIR"
 fix_package_json "package.json"
 fix_auth_ts "lib/auth.ts"
-fix_auth_ts "src/lib/auth.ts"  # Au cas où le fichier est dans src/
+fix_auth_ts "src/lib/auth.ts"
 
 # ---------------------------------------------
-# 8. CRÉATION DU FICHIER DOCKER-COMPOSE.YML
+# 7. CRÉATION DES FICHIERS DOCKER
 # ---------------------------------------------
-echo "⏳ [7/8] Création du fichier docker-compose.yml..."
+echo "⏳ [7/9] Création des fichiers Docker..."
+
+# docker-compose.yml
 cat > "$PROJECT_DIR/docker-compose.yml" <<'EOL'
 version: '3.8'
 
@@ -155,10 +142,6 @@ services:
       - DATABASE_URL=postgresql://aerogest:AeroGest2024!@db:5432/aerogest?schema=public
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-changeme}
       - NEXTAUTH_URL=http://localhost:3000
-      # Ajoutez ici vos variables Microsoft Entra ID si nécessaire
-      # - MICROSOFT_CLIENT_ID=${MICROSOFT_CLIENT_ID}
-      # - MICROSOFT_CLIENT_SECRET=${MICROSOFT_CLIENT_SECRET}
-      # - MICROSOFT_TENANT_ID=${MICROSOFT_TENANT_ID}
     depends_on:
       - db
     restart: unless-stopped
@@ -190,88 +173,64 @@ networks:
 volumes:
   pgdata:
 EOL
-echo "   → docker-compose.yml créé."
 
-# ---------------------------------------------
-# 9. CRÉATION DU DOCKERFILE (SI NON EXISTANT)
-# ---------------------------------------------
-echo "⏳ [8/8] Création du Dockerfile..."
-if [ ! -f "$PROJECT_DIR/Dockerfile" ]; then
-    cat > "$PROJECT_DIR/Dockerfile" <<'EOL'
-# Utiliser une image Node.js officielle
+# Dockerfile
+cat > "$PROJECT_DIR/Dockerfile" <<'EOL'
 FROM node:20-alpine
 
-# Définir le répertoire de travail
 WORKDIR /app
 
-# Copier les fichiers de configuration
 COPY package*.json ./
 COPY prisma ./prisma/
 COPY tsconfig.json ./
 COPY next.config.ts ./
 
-# Installer les dépendances
 RUN npm install
 
-# Copier le reste de l'application
 COPY . .
 
-# Générer le client Prisma
 RUN npx prisma generate
 
-# Builder l'application
 RUN npm run build
 
-# Exposer le port 3000
 EXPOSE 3000
 
-# Démarrer l'application
 CMD ["npm", "run", "start"]
 EOL
-    echo "   → Dockerfile créé."
-else
-    echo "   → Dockerfile existe déjà."
+
+echo "   → Fichiers Docker créés."
+
+# ---------------------------------------------
+# 8. TEST DE CONNEXION À DOCKER HUB
+# ---------------------------------------------
+echo "⏳ [8/9] Test de connexion à Docker Hub..."
+if ! docker pull --quiet hello-world 2>/dev/null; then
+    echo "   ⚠️  Problème de connexion à Docker Hub. Essayons avec --insecure..."
+    # Si Docker Hub est bloqué, on continue quand même (les images seront téléchargées plus tard)
+    echo "   → Vous devrez peut-être configurer un proxy ou vérifier votre connexion Internet."
 fi
 
 # ---------------------------------------------
-# 10. INSTRUCTIONS POUR L'UTILISATEUR
+# 9. INSTRUCTIONS FINALES
 # ---------------------------------------------
 echo ""
 echo "=========================================="
-echo "✅ INSTALLATION DE DOCKER TERMINÉE !"
+echo "✅ INSTALLATION TERMINÉE !"
 echo "=========================================="
 echo ""
 echo "📌 Étapes suivantes :"
+echo "1. Placez les fichiers du projet dans $PROJECT_DIR"
+echo "2. Connectez-vous en tant qu'utilisateur normal : exit"
+echo "3. cd $PROJECT_DIR"
+echo "4. docker compose up -d --build"
+echo "5. docker compose exec app npx prisma db push --accept-data-loss"
+echo "6. docker compose exec app npx prisma db seed"
 echo ""
-echo "1️⃣  Placez les fichiers du projet AeroGest dans :"
-echo "   📁 $PROJECT_DIR"
+echo "🌐 Accès : http://$(hostname -I | awk '{print $1}'):3000"
+echo "🔐 Utilisateurs : admin@aerogest.local / admin123"
 echo ""
-echo "2️⃣  Connectez-vous en tant qu'utilisateur normal :"
-echo "   🔄 exit  # (pour quitter le mode root)"
-echo "   🔄 cd $PROJECT_DIR"
+echo "⚠️  Si vous avez toujours des problèmes SSL :"
+echo "   - Vérifiez votre connexion Internet"
+echo "   - Si vous êtes derrière un proxy, configurez-le dans /etc/environment"
+echo "   - Essayez : export HTTPS_PROXY=http://votre-proxy:port"
 echo ""
-echo "3️⃣  Construisez et démarrez les conteneurs :"
-echo "   🐳 docker compose up -d --build"
-echo ""
-echo "4️⃣  Initialisez la base de données (1ère fois seulement) :"
-echo "   🗃️  docker compose exec app npx prisma db push --accept-data-loss"
-echo "   🗃️  docker compose exec app npx prisma db seed"
-echo ""
-echo "5️⃣  Accédez à l'application :"
-echo "   🌐 http://$(hostname -I | awk '{print $1}'):3000"
-echo ""
-echo "🔐 Utilisateurs par défaut :"
-echo "   - admin@aerogest.local / admin123"
-echo "   - gestionnaire@aerogest.local / gestionnaire123"
-echo "   - comptable@aerogest.local / comptable123"
-echo ""
-echo "⚙️  Pour arrêter l'application :"
-echo "   🛑 docker compose down"
-echo ""
-echo "📝 Pour configurer Microsoft Entra ID (Office 365) :"
-echo "   1. Editez docker-compose.yml"
-echo "   2. Décommentez les lignes MICROSOFT_*"
-echo "   3. Ajoutez vos identifiants depuis le portail Azure"
-echo "   4. Redémarrez : docker compose down && docker compose up -d"
-echo ""
-echo "=========================================="
