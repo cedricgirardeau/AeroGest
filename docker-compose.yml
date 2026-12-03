@@ -1,46 +1,56 @@
 version: '3.8'
 
 services:
-  # Application Next.js
   app:
     build:
-      context: .
+      context: .  # ⚠️ Assurez-vous que TOUS les fichiers sont dans /opt/aerogest
       dockerfile: Dockerfile
-    container_name: aerogest-app
+    container_name: aerogest_app
     ports:
       - "3000:3000"
     environment:
       - NODE_ENV=production
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/aerogest?schema=public
-      - NEXTAUTH_SECRET=production_secret_change_me
+      - DATABASE_URL=postgresql://aerogest:AeroGest2024!@db:5432/aerogest?schema=public
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-changeme}
       - NEXTAUTH_URL=http://localhost:3000
-      - MICROSOFT_ENTRA_ID_CLIENT_ID=
-      - MICROSOFT_ENTRA_ID_CLIENT_SECRET=
-      - MICROSOFT_ENTRA_ID_TENANT_ID=
     depends_on:
-      - db
+      db:
+        condition: service_healthy  # Attend que PostgreSQL soit prêt
     restart: unless-stopped
     volumes:
-      - ./prisma:/app/prisma
+      - ./:/app  # Monte le répertoire local (pour le développement)
+      - /app/node_modules  # Évite les conflits avec node_modules local
+    networks:
+      - aerogest_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
-  # Base de données PostgreSQL
   db:
-    image: postgres:14-alpine
-    container_name: aerogest-db
+    image: postgres:14
+    container_name: aerogest_db
     environment:
-      - POSTGRES_USER=postgres
-      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_USER=aerogest
+      - POSTGRES_PASSWORD=AeroGest2024!
       - POSTGRES_DB=aerogest
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     ports:
       - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    networks:
+      - aerogest_network
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -U aerogest -d aerogest"]
+      interval: 10s
       timeout: 5s
       retries: 5
 
+networks:
+  aerogest_network:
+    driver: bridge
+
 volumes:
-  postgres_data:
+  pgdata:
