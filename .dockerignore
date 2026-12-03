@@ -1,0 +1,11 @@
+cat > /opt/aerogest/.dockerignore <<'EOL'
+node_modules
+.next
+Dockerfile
+docker-compose.yml
+.git
+.gitignore
+.env
+*.log
+*.md
+EOL
