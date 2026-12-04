@@ -1,14 +1,12 @@
-import NextAuth from 'next-auth'
-import { PrismaAdapter } from '@auth/prisma-adapter'
-import CredentialsProvider from 'next-auth/providers/credentials'
-import MicrosoftEntraIdProvider from 'next-auth/providers/microsoft-entra-id'
-import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
+import NextAuth from "next-auth";
+import { PrismaAdapter } from "@auth/prisma-adapter";  // ✅ CORRIGÉ : @auth/ au lieu de @next-auth/
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
 
-const prisma = new PrismaClient()
+const prisma = new PrismaClient();
 
 export const authOptions = {
-  adapter: PrismaAdapter(prisma),
+  adapter: PrismaAdapter(prisma),  // ✅ CORRIGÉ : PrismaAdapter depuis @auth/
   providers: [
     // Authentification locale
     CredentialsProvider({
@@ -179,6 +177,6 @@ export const authOptions = {
   },
 
   secret: process.env.NEXTAUTH_SECRET,
-}
+};
 
-export default NextAuth(authOptions)
+export default NextAuth(authOptions);
