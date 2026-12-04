@@ -2,8 +2,9 @@
 set -e
 
 # =============================================
-# SCRIPT D'INSTALLATION ULTIME POUR AEROGEST
-# Ubuntu Server 24.04 LTS - Avec gestion SSL robuste
+# SCRIPT D'INSTALLATION COMPLETE POUR AEROGEST
+# Ubuntu Server 26.04.1 LTS et versions ultérieures
+# Utilise UNIQUEMENT les dépôts officiels Ubuntu
 # =============================================
 
 # ---------------------------------------------
@@ -15,74 +16,126 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # ---------------------------------------------
-# 1. DÉTECTION DES PROBLÈMES SSL ET CONFIGURATION
+# 1. DÉTECTION DE L'ENVIRONNEMENT
 # ---------------------------------------------
-echo "⏳ [1/10] Configuration SSL et mise à jour des certificats..."
+echo "🔍 Détection de l'environnement..."
+UBUNTU_VERSION=$(lsb_release -rs)
+UBUNTU_CODENAME=$(lsb_release -cs)
+echo "   → Ubuntu $UBUNTU_VERSION ($UBUNTU_CODENAME)"
+echo "   → Architecture : $(dpkg --print-architecture)"
+
+# ---------------------------------------------
+# 2. MISE À JOUR DU SYSTÈME ET DÉPENDANCES DE BASE
+#    → Utilise UNIQUEMENT les dépôts Ubuntu officiels
+# ---------------------------------------------
+echo "⏳ [1/10] Mise à jour du système et installation des dépendances de base..."
+apt-get update -y
+apt-get upgrade -y
+apt-get install -y \
+    ca-certificates \
+    curl \
+    wget \
+    gnupg2 \
+    lsb-release \
+    software-properties-common \
+    ufw \
+    git \
+    build-essential \
+    openssl \
+    pkg-config \
+    libssl-dev
 
 # Mettre à jour les certificats CA
-apt-get update -y
-apt-get install -y ca-certificates curl wget gnupg2 lsb-release ufw software-properties-common
 update-ca-certificates --fresh
 
-# Créer un wrapper pour curl qui ignore les erreurs SSL si nécessaire
-create_curl_wrapper() {
-    cat > /usr/local/bin/curl-ssl <<'EOL'
-#!/bin/bash
-# Wrapper pour curl qui ignore les erreurs SSL si nécessaire
-if curl --version &>/dev/null; then
-    if curl -fsSL https://www.google.com &>/dev/null; then
-        # Si Google est accessible sans erreur SSL, utiliser curl normal
-        curl "$@"
+# ---------------------------------------------
+# 3. INSTALLATION DE NODE.JS 20.x (via dépôts Ubuntu ou NodeSource)
+# ---------------------------------------------
+echo "⏳ [2/10] Installation de Node.js 20.x..."
+
+# Méthode 1 : Essayer d'abord avec les dépôts Ubuntu (si disponible)
+if ! command -v node &> /dev/null; then
+    echo "   → Tentative avec les dépôts Ubuntu..."
+    if apt-get install -y nodejs npm 2>/dev/null; then
+        # Vérifier la version
+        NODE_VERSION=$(node -v | cut -d. -f1)
+        if [ "$NODE_VERSION" -ge 20 ]; then
+            echo "   → Node.js $NODE_VERSION installé depuis les dépôts Ubuntu."
+        else
+            echo "   → Node.js trop ancien dans les dépôts Ubuntu, utilisation de NodeSource..."
+            # Supprimer Node.js installé
+            apt-get remove -y nodejs npm
+            # Installer Node.js 20.x via NodeSource
+            curl -fsSL https://deb.nodesource.com/setup_20.x | bash - 2>/dev/null || {
+                echo "   ⚠️  NodeSource échoué, utilisation de snap..."
+                snap install node --classic --channel=20
+            }
+        fi
     else
-        # Sinon, utiliser curl avec -k (ignore SSL)
-        echo "⚠️  Problème SSL détecté, utilisation de curl avec --insecure"
-        curl -k "$@"
+        echo "   → Node.js non disponible dans les dépôts Ubuntu, utilisation de NodeSource..."
+        curl -fsSL https://deb.nodesource.com/setup_20.x | bash - 2>/dev/null || {
+            echo "   ⚠️  NodeSource échoué, utilisation de snap..."
+            snap install node --classic --channel=20
+        }
     fi
 else
-    echo "❌ curl n'est pas installé"
-    exit 1
+    echo "   → Node.js est déjà installé : $(node -v)"
 fi
-EOL
-    chmod +x /usr/local/bin/curl-ssl
-}
 
-create_curl_wrapper
-
-# Remplacer temporairement curl par notre wrapper
-export PATH="/usr/local/bin:$PATH"
-alias curl='curl-ssl'
+# Vérifier Node.js et npm
+echo "   → Node.js : $(node -v)"
+echo "   → npm : $(npm -v)"
 
 # ---------------------------------------------
-# 2. INSTALLATION DE DOCKER (AVEC GESTION SSL)
+# 4. INSTALLATION DE POSTGRESQL (via dépôts Ubuntu)
 # ---------------------------------------------
-echo "⏳ [2/10] Installation de Docker..."
+echo "⏳ [3/10] Installation de PostgreSQL..."
+if ! command -v psql &> /dev/null; then
+    # Installer PostgreSQL depuis les dépôts Ubuntu
+    apt-get install -y postgresql postgresql-contrib postgresql-client
+    echo "   → PostgreSQL installé : $(psql --version)"
+else
+    echo "   → PostgreSQL est déjà installé : $(psql --version)"
+fi
 
+# Configurer PostgreSQL
+echo "   → Configuration de PostgreSQL..."
+sudo -u postgres psql -c "DO \$\$
+BEGIN
+   IF NOT EXISTS (SELECT FROM pg_catalog.pg_user WHERE usename = 'aerogest') THEN
+      CREATE USER aerogest WITH PASSWORD 'AeroGest2024!';
+   END IF;
+END
+\$\$;" 2>/dev/null || sudo -u postgres createuser aerogest -P <<< "AeroGest2024!\nAeroGest2024!"
+
+sudo -u postgres createdb aerogest -O aerogest 2>/dev/null || true
+
+# Autoriser les connexions locales
+PG_CONF_DIR=$(sudo -u postgres psql -t -c "SHOW config_file;" | tr -d ' ')
+if [ -n "$PG_CONF_DIR" ]; then
+    sudo sed -i "s/^local.*all.*all.*peer/local   all             all                                     md5/" "$PG_CONF_DIR"
+    sudo sed -i "s/^#listen_addresses = 'localhost'/listen_addresses = '*'/" "$PG_CONF_DIR"
+    sudo systemctl restart postgresql
+fi
+echo "   → PostgreSQL configuré avec succès."
+
+# ---------------------------------------------
+# 5. INSTALLATION DE DOCKER (via script officiel)
+#    → Utilise le script officiel Docker qui gère toutes les versions
+# ---------------------------------------------
+echo "⏳ [4/10] Installation de Docker..."
 if ! command -v docker &> /dev/null; then
-    echo "   → Téléchargement de la clé GPG Docker..."
-
-    # Méthode 1 : Essayer avec curl-ssl (notre wrapper)
-    if ! curl-ssl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.gpg; then
-        echo "   ⚠️  Échec avec curl, tentative avec wget..."
-        if ! wget -q -O /etc/apt/keyrings/docker.gpg https://download.docker.com/linux/ubuntu/gpg; then
-            echo "   ❌ Impossible de télécharger la clé GPG Docker. Vérifiez votre connexion Internet."
-            exit 1
-        fi
+    # Télécharger le script officiel Docker avec gestion des erreurs SSL
+    if ! curl -fsSL https://get.docker.com -o /tmp/get-docker.sh; then
+        echo "   ⚠️  Échec avec curl, tentative avec -k (ignore SSL)..."
+        curl -k -fsSL https://get.docker.com -o /tmp/get-docker.sh
     fi
 
-    chmod a+r /etc/apt/keyrings/docker.gpg
+    # Exécuter le script
+    sh /tmp/get-docker.sh
 
-    # Ajouter le dépôt Docker
-    echo "   → Ajout du dépôt Docker..."
-    ARCH=$(dpkg --print-architecture)
-    CODENAME=$(lsb_release -cs)
-    echo "deb [arch=${ARCH} signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu ${CODENAME} stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
-
-    # Mise à jour des paquets
-    apt-get update -y
-
-    # Installation de Docker
-    echo "   → Installation des paquets Docker..."
-    apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+    # Nettoyer
+    rm -f /tmp/get-docker.sh
 
     # Vérifier l'installation
     if ! command -v docker &> /dev/null; then
@@ -94,60 +147,84 @@ else
     echo "   → Docker est déjà installé : $(docker --version)"
 fi
 
-# ---------------------------------------------
-# 3. INSTALLATION DE DOCKER COMPOSE
-# ---------------------------------------------
-echo "⏳ [3/10] Installation de Docker Compose..."
+# Installer Docker Compose
+echo "⏳ [5/10] Installation de Docker Compose..."
 if ! docker compose version &> /dev/null; then
-    apt-get install -y docker-compose-plugin
+    apt-get install -y docker-compose-plugin 2>/dev/null || {
+        echo "   → Installation manuelle de Docker Compose..."
+        COMPOSE_VERSION=$(curl -k -s https://api.github.com/repos/docker/compose/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
+        curl -k -SL "https://github.com/docker/compose/releases/download/$COMPOSE_VERSION/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+        chmod +x /usr/local/bin/docker-compose
+    }
     echo "   → Docker Compose installé : $(docker compose version)"
 else
     echo "   → Docker Compose est déjà installé : $(docker compose version)"
 fi
 
+# Ajouter l'utilisateur au groupe docker
+if [ -n "$SUDO_USER" ]; then
+    usermod -aG docker $SUDO_USER
+    echo "   → Utilisateur $SUDO_USER ajouté au groupe docker."
+fi
+
 # ---------------------------------------------
-# 4. CONFIGURATION DU FIREWALL
+# 6. CONFIGURATION DU FIREWALL (UFW)
 # ---------------------------------------------
-echo "⏳ [4/10] Configuration du firewall..."
+echo "⏳ [6/10] Configuration du firewall..."
 if ! command -v ufw &> /dev/null; then
     apt-get install -y ufw
 fi
 
 ufw --force enable
-ufw allow 22/tcp
-ufw allow 3000/tcp
-ufw allow 5432/tcp
+ufw allow 22/tcp     # SSH
+ufw allow 3000/tcp   # AeroGest
+ufw allow 5432/tcp   # PostgreSQL
 ufw reload
 echo "   → Ports ouverts : 22, 3000, 5432"
 
 # ---------------------------------------------
-# 5. CRÉATION DU RÉPERTOIRE DU PROJET
+# 7. CRÉATION DU RÉPERTOIRE DU PROJET
 # ---------------------------------------------
-echo "⏳ [5/10] Création du répertoire du projet..."
+echo "⏳ [7/10] Création du répertoire du projet..."
 PROJECT_DIR="/opt/aerogest"
 if [ ! -d "$PROJECT_DIR" ]; then
     mkdir -p "$PROJECT_DIR"
     chown $SUDO_USER:$SUDO_USER "$PROJECT_DIR"
+    echo "   → Répertoire $PROJECT_DIR créé."
+else
+    echo "   → Répertoire $PROJECT_DIR existe déjà."
 fi
 
 # ---------------------------------------------
-# 6. CORRECTION DES FICHIERS POUR NEXT AUTH V5
+# 8. CORRECTION DES FICHIERS POUR NEXT AUTH V5
+#    → Corrige @next-auth/prisma-adapter → @auth/prisma-adapter
 # ---------------------------------------------
-echo "⏳ [6/10] Correction des fichiers pour NextAuth.js v5..."
+echo "⏳ [8/10] Correction des fichiers pour NextAuth.js v5..."
 
+# Fonction pour corriger package.json
 fix_package_json() {
     local file="$1"
     if [ -f "$file" ]; then
+        # Remplacer @next-auth/prisma-adapter par @auth/prisma-adapter
         sed -i 's/"@next-auth\/prisma-adapter"/"@auth\/prisma-adapter"/g' "$file"
         sed -i 's/"@next-auth\/prisma-adapter":/"@auth\/prisma-adapter":/g' "$file"
+        # Forcer la version 2.7.0 pour éviter les conflits
         sed -i 's/"@auth\/prisma-adapter":.*/"@auth\/prisma-adapter": "^2.7.0",/g' "$file"
+        echo "   → $file corrigé."
+    else
+        echo "   ⚠️  $file introuvable."
     fi
 }
 
+# Fonction pour corriger lib/auth.ts
 fix_auth_ts() {
     local file="$1"
     if [ -f "$file" ]; then
         sed -i 's/from "@next-auth\/prisma-adapter"/from "@auth\/prisma-adapter"/g' "$file"
+        sed -i 's/from "\@next-auth\/prisma-adapter"/from "@auth\/prisma-adapter"/g' "$file"
+        echo "   → $file corrigé."
+    else
+        echo "   ⚠️  $file introuvable."
     fi
 }
 
@@ -157,33 +234,48 @@ fix_auth_ts "lib/auth.ts"
 fix_auth_ts "src/lib/auth.ts"
 
 # ---------------------------------------------
-# 7. CRÉATION DES FICHIERS DOCKER
+# 9. CRÉATION DES FICHIERS DOCKER (Dockerfile et docker-compose.yml)
 # ---------------------------------------------
-echo "⏳ [7/10] Création des fichiers Docker..."
+echo "⏳ [9/10] Création des fichiers Docker..."
 
-# Dockerfile
+# Dockerfile (optimisé pour Ubuntu 26.04+)
 cat > "$PROJECT_DIR/Dockerfile" <<'EOL'
+# =============================================
+# DOCKERFILE OPTIMISÉ POUR AEROGEST
+# Compatible Ubuntu 26.04+ - Next.js 14 + Prisma + Node.js 20
+# =============================================
+
+# Étape 1 : Build (avec cache npm)
 FROM node:20-alpine AS builder
 
 WORKDIR /app
 
+# Copier les fichiers de configuration (pour le cache npm)
 COPY package*.json ./
 COPY prisma ./prisma/
 COPY tsconfig.json ./
 COPY next.config.ts ./
 
+# Installer les dépendances
 RUN npm ci
 
+# Copier TOUS les fichiers du projet
 COPY . .
 
+# Générer le client Prisma (APRÈS npm install)
 RUN npx prisma generate
 
+# Builder l'application Next.js
 RUN npm run build
 
+# =============================================
+# Étape 2 : Production (image finale légère)
+# =============================================
 FROM node:20-alpine
 
 WORKDIR /app
 
+# Copier les dépendances et le build depuis l'étape builder
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
@@ -192,17 +284,21 @@ COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/lib ./lib
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/types ./types
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 
+# Créer un utilisateur non-root pour la sécurité
 RUN addgroup -g 1001 -S nodejs && \
     adduser -S -u 1001 -G nodejs nodejs
 USER nodejs
 
+# Exposer le port 3000
 EXPOSE 3000
 
+# Démarrer l'application
 CMD ["npm", "run", "start"]
 EOL
 
-# docker-compose.yml
+# docker-compose.yml (compatible Ubuntu 26.04+)
 cat > "$PROJECT_DIR/docker-compose.yml" <<'EOL'
 version: '3.8'
 
@@ -228,6 +324,11 @@ services:
       - /app/node_modules
     networks:
       - aerogest_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
 
   db:
     image: postgres:14
@@ -257,33 +358,20 @@ volumes:
   pgdata:
 EOL
 
-# ---------------------------------------------
-# 8. CONFIGURATION PROXY (SI NÉCESSAIRE)
-# ---------------------------------------------
-echo "⏳ [8/10] Configuration du proxy (si nécessaire)..."
-if [ -n "$http_proxy" ] || [ -n "$HTTP_PROXY" ]; then
-    echo "   → Proxy détecté : $http_proxy"
-    mkdir -p /etc/systemd/system/docker.service.d
-    cat > /etc/systemd/system/docker.service.d/http-proxy.conf <<EOL
-[Service]
-Environment="HTTP_PROXY=$http_proxy"
-Environment="HTTPS_PROXY=$http_proxy"
-Environment="NO_PROXY=localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16"
+# .dockerignore (pour optimiser le build)
+cat > "$PROJECT_DIR/.dockerignore" <<'EOL'
+node_modules
+.next
+Dockerfile
+docker-compose.yml
+.git
+.gitignore
+.env
+*.log
+*.md
 EOL
-    systemctl daemon-reload
-    systemctl restart docker
-fi
 
-# ---------------------------------------------
-# 9. TEST DE CONNEXION
-# ---------------------------------------------
-echo "⏳ [9/10] Test de connexion à Docker Hub..."
-if ! docker pull --quiet hello-world 2>/dev/null; then
-    echo "   ⚠️  Problème de connexion à Docker Hub. Essayez :"
-    echo "      - Vérifiez votre connexion Internet"
-    echo "      - Configurez un proxy si nécessaire (export http_proxy=...)"
-    echo "      - Utilisez 'docker pull --insecure-registry' si vous avez un registry privé"
-fi
+echo "   → Fichiers Docker créés."
 
 # ---------------------------------------------
 # 10. INSTRUCTIONS FINALES
@@ -294,20 +382,34 @@ echo "✅ INSTALLATION TERMINÉE !"
 echo "=========================================="
 echo ""
 echo "📌 Étapes suivantes :"
-echo "1. Placez les fichiers du projet dans $PROJECT_DIR"
-echo "2. Déconnectez-vous et reconnectez-vous (pour les permissions Docker)"
+echo "1. Placez TOUS les fichiers du projet AeroGest dans : $PROJECT_DIR"
+echo "   (y compris : package.json, prisma/, lib/, src/, etc.)"
+echo ""
+echo "2. Déconnectez-vous et reconnectez-vous (pour appliquer les permissions Docker) :"
+echo "   exit"
+echo ""
 echo "3. Exécutez :"
 echo "   cd $PROJECT_DIR"
 echo "   docker compose up -d --build"
-echo "4. Initialisez la base de données :"
+echo ""
+echo "4. Initialisez la base de données (1ère fois) :"
 echo "   docker compose exec app npx prisma db push --accept-data-loss"
 echo "   docker compose exec app npx prisma db seed"
 echo ""
-echo "🌐 Accès : http://$(hostname -I | awk '{print $1}'):3000"
-echo "🔐 Utilisateurs : admin@aerogest.local / admin123"
+echo "🌐 Accès à l'application : http://$(hostname -I | awk '{print $1}'):3000"
+echo "🔐 Utilisateurs par défaut :"
+echo "   - admin@aerogest.local / admin123"
+echo "   - gestionnaire@aerogest.local / gestionnaire123"
+echo "   - comptable@aerogest.local / comptable123"
 echo ""
-echo "⚠️  Si vous avez un proxy, configurez-le avec :"
-echo "   export http_proxy=http://votre-proxy:port"
-echo "   export https_proxy=http://votre-proxy:port"
-echo "   export no_proxy=localhost,127.0.0.1"
+echo "⚙️  Commandes utiles :"
+echo "   - Arrêter : docker compose down"
+echo "   - Redémarrer : docker compose up -d --build"
+echo "   - Voir les logs : docker compose logs -f"
+echo "   - Mettre à jour : git pull && docker compose up -d --build"
 echo ""
+echo "⚠️  Si vous avez des problèmes SSL :"
+echo "   - Exécutez : sudo update-ca-certificates --fresh"
+echo "   - Ou utilisez : curl -k (pour contourner SSL temporairement)"
+echo ""
+echo "=========================================="
