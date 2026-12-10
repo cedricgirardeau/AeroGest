@@ -1,5 +1,5 @@
 import NextAuth from "next-auth";
-import { PrismaAdapter } from "@next-auth/prisma-adapter";  // ✅ CORRIGÉ : @auth/ au lieu de @next-auth/
+import { PrismaAdapter } from "@auth/prisma-adapter";  // ✅ CORRIGÉ : @auth/ au lieu de @next-auth/
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
