@@ -1,12 +1,12 @@
 import NextAuth from "next-auth";
-import { PrismaAdapter } from "@auth/prisma-adapter";  // ✅ CORRIGÉ : @auth/ au lieu de @next-auth/
+import { PrismaAdapter } from "@auth/prisma-adapter";  // ✅ CORRIGÉ
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 
 const prisma = new PrismaClient();
 
 export const authOptions = {
-  adapter: PrismaAdapter(prisma),  // ✅ CORRIGÉ : PrismaAdapter depuis @auth/
+  adapter: PrismaAdapter(prisma),  // ✅ CORRIGÉ
   providers: [
     // Authentification locale
     CredentialsProvider({
@@ -172,10 +172,8 @@ export const authOptions = {
   },
 
   session: {
-    strategy: 'jwt',
-    maxAge: 30 * 24 * 60 * 60, // 30 jours
+    strategy: "jwt",
   },
-
   secret: process.env.NEXTAUTH_SECRET,
 };
 
