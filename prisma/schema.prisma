@@ -141,7 +141,7 @@ model ModeleAeronef {
   mtoW                 Int?    // Masse maximale au décollage (kg)
   nombrePlaces        Int?
   autonomie           Int?    // en heures
-  vitesseCroisière    Int?    // en km/h
+  vitesseCroisiere    Int?    // en km/h
   dateCreation         DateTime @default(now())
   dateModif            DateTime @updatedAt
   aeronefs             Aeronef[]
