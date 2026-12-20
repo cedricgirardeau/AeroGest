@@ -366,6 +366,7 @@ model Facture {
   contrat         Contrat? @relation(fields: [contratId], references: [id])
   dateEmission    DateTime
   dateEcheance    DateTime?
+  ecritures       EcritureCompatible[]
   montantHT       Float
   montantTTC      Float
   statut          String   @default("Brouillon")
