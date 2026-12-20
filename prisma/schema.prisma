@@ -1,6 +1,6 @@
 // =============================================
 // SCHEMA PRISMA COMPLET POUR AEROGEST
-// Basé sur DPL6149B - Compatible PostgreSQL 19 + NextAuth v5
+// Toutes les relations sont bidirectionnelles
 // =============================================
 
 generator client {
@@ -15,34 +15,37 @@ datasource db {
 // =============================================
 // SCHEMA 'sec' (Sécurité)
 // =============================================
+
 model Role {
-  id          Int      @id @default(autoincrement())
-  nom         String   @unique
-  description String?
-  dateCreation DateTime @default(now())
-  dateModif    DateTime @updatedAt
-  permissions Permission[]
-  utilisateurs Utilisateur[]
+  id            Int      @id @default(autoincrement())
+  nom           String   @unique
+  description   String?
+  dateCreation   DateTime @default(now())
+  dateModif      DateTime @updatedAt
+  permissions   Permission[]
+  utilisateurs  Utilisateur[]
+  rolePermissions RolePermission[]  // ✅ Relation inverse pour RolePermission
   @@map("role")
 }
 
 model Permission {
-  id          Int      @id @default(autoincrement())
-  nom         String   @unique
-  description String?
-  dateCreation DateTime @default(now())
-  dateModif    DateTime @updatedAt
-  roles       Role[]
+  id            Int      @id @default(autoincrement())
+  nom           String   @unique
+  description   String?
+  dateCreation   DateTime @default(now())
+  dateModif      DateTime @updatedAt
+  roles         Role[]
+  rolePermissions RolePermission[]  // ✅ Relation inverse pour RolePermission
   @@map("permission")
 }
 
 model RolePermission {
-  id          Int      @id @default(autoincrement())
-  roleId      Int
-  role        Role     @relation(fields: [roleId], references: [id])
-  permissionId Int
-  permission  Permission @relation(fields: [permissionId], references: [id])
-  dateCreation DateTime @default(now())
+  id            Int      @id @default(autoincrement())
+  roleId        Int
+  role          Role     @relation(fields: [roleId], references: [id])
+  permissionId   Int
+  permission    Permission @relation(fields: [permissionId], references: [id])
+  dateCreation   DateTime @default(now())
 
   @@unique([roleId, permissionId])
   @@map("role_permission")
@@ -88,6 +91,7 @@ model VerificationToken {
 // =============================================
 // SCHEMA 'aer' (Aéronautique)
 // =============================================
+
 model Pays {
   id          Int      @id @default(autoincrement())
   code        String   @unique
@@ -111,14 +115,14 @@ model Aerodrome {
   latitude    Float?
   longitude   Float?
   altitude    Int?
-  typeAerodrome String?  // "Aérodrome", "Aéroport", "Héliport", etc.
-  indicatifOACI String? // Ex: "LFRI"
+  typeAerodrome String?
+  indicatifOACI String?
   indicatifIATA String?
   dateCreation DateTime @default(now())
   dateModif    DateTime @updatedAt
   utilisateurs Utilisateur[]
-  mouvements   Mouvement[]
-  dossiersVol  DossierVol[]
+  mouvements   Mouvement[]  // ✅ Relation vers Mouvement
+  dossiersVol  DossierVol[]  // ✅ Relation vers DossierVol
   @@map("aerodrome")
 }
 
@@ -138,10 +142,10 @@ model ModeleAeronef {
   constructeur        String?
   categoriePropulsionId Int
   categoriePropulsion categoriePropulsion @relation(fields: [categoriePropulsionId], references: [id])
-  mtoW                 Int?    // Masse maximale au décollage (kg)
+  mtoW                 Int?
   nombrePlaces        Int?
-  autonomie           Int?    // en heures
-  vitesseCroisiere    Int?    // en km/h
+  autonomie           Int?
+  vitesseCroisière    Int?
   dateCreation         DateTime @default(now())
   dateModif            DateTime @updatedAt
   aeronefs             Aeronef[]
@@ -156,14 +160,14 @@ model Aeronef {
   exploitantId    Int?
   exploitant      Exploitant? @relation(fields: [exploitantId], references: [id])
   anneeConstruction Int?
-  heureVol        Int?    // Heures de vol totales
+  heureVol        Int?
   dateDernierVol  DateTime?
-  statut          String   @default("Actif") // "Actif", "Inactif", "En maintenance"
-  adresseModeS    String?  // Adresse Mode S (hexadécimale)
+  statut          String   @default("Actif")
+  adresseModeS    String?
   dateCreation     DateTime @default(now())
   dateModif        DateTime @updatedAt
   mouvements       Mouvement[]
-  dossiersVol      DossierVol[]
+  dossiersVol      DossierVol[]  // ✅ Relation vers DossierVol
   @@map("aeronef")
 }
 
@@ -240,9 +244,10 @@ model DossierVol {
   typeVoyage      TypeVoyageDGAC? @relation(fields: [typeVoyageId], references: [id])
   clientId        Int?
   client          Client? @relation(fields: [clientId], references: [id])
-  statut          String   @default("Brouillon") // "Brouillon", "Validé", "Clôturé"
+  statut          String   @default("Brouillon")
   dateModif        DateTime @updatedAt
   mouvements       Mouvement[]
+  prestations     Prestation[]  // ✅ Relation inverse pour Prestation
   factures        Facture[]
   @@map("dossier_vol")
 }
@@ -258,22 +263,25 @@ model Mouvement {
   indicatifOACIId  Int?
   indicatifOACI    IndicatifOACI? @relation(fields: [indicatifOACIId], references: [id])
   dateHeure        DateTime
-  type             String   // "Décollage", "Atterrissage", "Survol"
-  qteCarburant     Float?  // en litres
-  dureeVol         Int?    // en minutes
+  type             String
+  qteCarburant     Float?
+  dureeVol         Int?
   pilote           String?
   dateCreation     DateTime @default(now())
   dateModif        DateTime @updatedAt
+  aerodromeId      Int?  // ✅ Ajouté pour la relation avec Aerodrome
+  aerodrome        Aerodrome? @relation(fields: [aerodromeId], references: [id])  // ✅ Relation inverse pour Aerodrome
   @@map("mouvement")
 }
 
 // =============================================
 // SCHEMA 'fac' (Facturation)
 // =============================================
+
 model Client {
   id              Int      @id @default(autoincrement())
   nom             String
-  type            String?  // "Particulier", "Entreprise", "Collectivité"
+  type            String?
   adresse         String?
   codePostal      String?
   ville           String?
@@ -295,10 +303,11 @@ model PlanComptable {
   id          Int      @id @default(autoincrement())
   code        String   @unique
   libelle     String
-  type        String   // "Actif", "Passif", "Charge", "Produit"
+  type        String
   dateCreation DateTime @default(now())
   dateModif    DateTime @updatedAt
   rubriques    RubriqueFacturation[]
+  ecrituresComptables EcritureComptable[]  // ✅ Relation inverse pour EcritureComptable
   @@map("plan_comptable")
 }
 
@@ -308,7 +317,7 @@ model RubriqueFacturation {
   libelle         String
   description     String?
   montant         Float
-  type            String   // "Fixé", "Variable", "Heure"
+  type            String
   planComptableId Int
   planComptable   PlanComptable @relation(fields: [planComptableId], references: [id])
   dateCreation     DateTime @default(now())
@@ -339,7 +348,7 @@ model Contrat {
   dateFin         DateTime?
   objet           String
   montant         Float?
-  statut          String   @default("Actif") // "Actif", "Terminé", "Résilié"
+  statut          String   @default("Actif")
   dateCreation     DateTime @default(now())
   dateModif        DateTime @updatedAt
   factures        Facture[]
@@ -357,10 +366,9 @@ model Facture {
   contrat         Contrat? @relation(fields: [contratId], references: [id])
   dateEmission    DateTime
   dateEcheance    DateTime?
-  ecritures   EcritureComptable[]  // ✅ Relation inverse ajoutée
   montantHT       Float
   montantTTC      Float
-  statut          String   @default("Brouillon") // "Brouillon", "Envoyée", "Payée", "Annulée"
+  statut          String   @default("Brouillon")
   dateCreation     DateTime @default(now())
   dateModif        DateTime @updatedAt
   lignesFacture   LigneFacture[]
@@ -387,8 +395,8 @@ model Reglement {
   facture         Facture @relation(fields: [factureId], references: [id])
   dateReglement   DateTime
   montant         Float
-  mode            String   // "Espèces", "Chèque", "Virement", "Carte bancaire"
-  reference       String? // Numéro de chèque, référence de virement
+  mode            String
+  reference       String?
   dateCreation     DateTime @default(now())
   dateModif        DateTime @updatedAt
   ecrituresComptables EcritureComptable[]
@@ -400,7 +408,7 @@ model EcritureComptable {
   date            DateTime
   libelle         String
   montant         Float
-  type            String   // "Débit", "Crédit"
+  type            String
   compteId        Int
   compte          PlanComptable @relation(fields: [compteId], references: [id])
   reglementId     Int?
