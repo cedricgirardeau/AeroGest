@@ -357,7 +357,7 @@ model Facture {
   contrat         Contrat? @relation(fields: [contratId], references: [id])
   dateEmission    DateTime
   dateEcheance    DateTime?
-  ecritures   EcritureCompatible[]  // ✅ Relation inverse ajoutée
+  ecritures   EcritureComptable[]  // ✅ Relation inverse ajoutée
   montantHT       Float
   montantTTC      Float
   statut          String   @default("Brouillon") // "Brouillon", "Envoyée", "Payée", "Annulée"
